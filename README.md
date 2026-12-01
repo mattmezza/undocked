@@ -15,7 +15,7 @@ curl -fsSL https://raw.githubusercontent.com/mattmezza/undocked/main/install.sh 
 
 The installer verifies a checksum and installs a statically linked Linux binary
 for x86_64 or aarch64 in `~/.local/bin`. Run it again to upgrade, or pass a version
-with `sh -s -- v0.1.2`. Set `PREFIX` to choose another install prefix. You need
+with `sh -s -- v0.1.3`. Set `PREFIX` to choose another install prefix. You need
 an X11 session with RandR 1.3 or newer.
 
 Open the editor with `undocked`. For automatic switching, start the daemon from
@@ -83,8 +83,14 @@ Automatic matching uses the full connected set, including outputs a preset
 leaves disabled. Undocked uses the monitor's EDID and the connector name. A
 unique EDID can follow a display to a different connector unless
 `match_ports = true`. Identical EDIDs and displays without EDID use connector
-names. If several automatic presets match, choose one for autoapply. An
-unrecognized setup keeps its usable layout.
+names. If several automatic presets match, choose one for autoapply.
+
+With `autoapply = true`, if no automatic preset matches at session startup
+or when a display connects, Undocked extends outputs that X11 placed at the
+same origin into a bottom-aligned row. An existing extended layout is kept,
+and disabled outputs stay off. You can still select **Mirror** for the current
+setup, or save a mirrored preset for future docks. Set `extend_unmatched = false`
+under `[undocked]` to keep X11's layout for unfamiliar setups.
 
 To reapply a wallpaper, set `after_change` under `[undocked]` and run
 `undocked reload`. The hook runs after each settled display change, including a
@@ -160,7 +166,7 @@ make check
 sudo make clean install
 ```
 
-`make check` uses Xvfb and xdotool. `make release name=v0.1.2` pushes a version
+`make check` uses Xvfb and xdotool. `make release name=v0.1.3` pushes a version
 tag. GitHub Actions builds, tests, and publishes the static binaries for both
 architectures with their checksums.
 

@@ -56,7 +56,7 @@ enum Arrangement {
 
 typedef struct {
     int settle, confirm, identify, width, height, snap, radius, drawer_ms;
-    bool automatic, match_ports, follow_lid;
+    bool automatic, extend_unmatched, match_ports, follow_lid;
     char hook[PATH_SIZE], font[PATH_SIZE], mono[PATH_SIZE], presets[PATH_SIZE];
     char config[PATH_SIZE];
     char port[OUTPUTS][PORT], alias[OUTPUTS][NAME];

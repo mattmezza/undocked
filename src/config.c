@@ -109,6 +109,7 @@ config_load(Config *config, char *error)
 {
     *config = (Config){.settle = 650, .confirm = 15, .identify = 4, .width = 760,
                        .height = 500, .snap = 14, .radius = -1, .drawer_ms = 160, .automatic = true,
+                       .extend_unmatched = true,
                        .quick = {ROW_CENTER, COLUMN_CENTER, TWO_ABOVE}, .quick_count = 3};
     const char *home = getenv("HOME"), *xdg = getenv("XDG_CONFIG_HOME");
     char root[PATH_SIZE];
@@ -159,6 +160,7 @@ config_load(Config *config, char *error)
             config->aliases++;
         } else if (!strcmp(section, "undocked")) {
             if (!strcmp(key, "autoapply")) valid = parse_bool(value, &config->automatic);
+            else if (!strcmp(key, "extend_unmatched")) valid = parse_bool(value, &config->extend_unmatched);
             else if (!strcmp(key, "tray")) continue; /* Accept existing configuration files. */
             else if (!strcmp(key, "match_ports")) valid = parse_bool(value, &config->match_ports);
             else if (!strcmp(key, "follow_lid")) valid = parse_bool(value, &config->follow_lid);

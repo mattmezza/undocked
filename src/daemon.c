@@ -20,11 +20,11 @@ typedef struct {
     Backend backend;
     Config config;
     Topology topology, reported;
-    Layout previous, extended;
+    Layout previous, extended, checked_outputs;
     uint64_t checked;
     char reason[NAME], profile[NAME], status[ERROR_SIZE];
     long long settle, deadline, lid_check, badges_until, last_resume;
-    bool lid, checked_lid, force_hook, previous_valid;
+    bool lid, checked_lid, force_hook, previous_valid, starting;
     Window badges[OUTPUTS];
     GC badge_gc;
     Painter badge_painter;
@@ -265,6 +265,14 @@ has_display(const Topology *t)
 }
 
 static void
+record_topology(Session *s)
+{
+    s->checked = topology_key(&s->topology);
+    s->checked_lid = s->lid;
+    s->checked_outputs = current_layout(&s->topology);
+}
+
+static void
 settle_after(Session *s, const char *reason, const char *profile)
 {
     if (reason) snprintf(s->reason, sizeof s->reason, "%s", reason);
@@ -317,18 +325,55 @@ apply_layout(Session *s, Layout layout, bool immediate, const char *reason, cons
         return false;
     }
     if (layout_mirrored(&layout) && !layout_mirrored(&current)) s->extended = current;
-    if (!strcmp(reason, "apply")) {
-        s->checked = topology_key(&s->topology);
-        s->checked_lid = s->lid;
-    }
+    if (!strcmp(reason, "apply")) record_topology(s);
     if (immediate) s->previous_valid = false;
     else s->deadline = now_ms() + s->config.confirm * 1000LL;
     settle_after(s, reason, profile);
     return true;
 }
 
+static bool
+new_outputs(const Layout *before, const Topology *after)
+{
+    for (int i = 0; i < after->count; i++) {
+        const char *port = after->output[i].current.port;
+        int j = 0;
+        while (j < before->count && strcmp(before->output[j].port, port)) j++;
+        if (j == before->count) return true;
+    }
+    return false;
+}
+
+static bool
+extend_unmatched(Session *s, const char *cause)
+{
+    Topology active = s->topology;
+    Layout layout = current_layout(&active);
+    bool cloned = false;
+    for (int i = 0; i < layout.count; i++) {
+        Placement *p = &layout.output[i];
+        if (s->lid && active.output[i].internal) p->enabled = false;
+        if (!p->enabled) {
+            active.output[i].count = 0;
+            continue;
+        }
+        for (int j = 0; j < i; j++) {
+            const Placement *q = &layout.output[j];
+            if (q->enabled && p->x == q->x && p->y == q->y) cloned = true;
+        }
+    }
+    if (!cloned) return false;
+    char error[ERROR_SIZE];
+    if (suggest(&active, &layout, "row-bottom", error) &&
+        apply_layout(s, layout, true, cause, "", error))
+        snprintf(s->status, sizeof s->status, "Extended unmatched displays.");
+    else
+        snprintf(s->status, sizeof s->status, "%s", error);
+    return true;
+}
+
 static void
-autoapply(Session *s, const char *cause)
+autoapply(Session *s, const char *cause, bool allow_extend)
 {
     if (!s->config.automatic) {
         snprintf(s->status, sizeof s->status, "Automatic switching is disabled.");
@@ -363,7 +408,9 @@ autoapply(Session *s, const char *cause)
         if (apply_layout(s, winner, true, cause, name, error))
             snprintf(s->status, sizeof s->status, "Automatic preset: %.63s", name);
         else snprintf(s->status, sizeof s->status, "%s", error);
-    } else snprintf(s->status, sizeof s->status, "No automatic preset matches this display setup.");
+    } else if (!allow_extend || !s->config.extend_unmatched || !extend_unmatched(s, cause)) {
+        snprintf(s->status, sizeof s->status, "No automatic preset matches this display setup.");
+    }
 }
 
 static void
@@ -386,10 +433,11 @@ reconcile(Session *s)
             (s->topology.count > s->reported.count ? "dock" :
              (s->topology.count < s->reported.count ? "undock" :
               (s->checked_lid != s->lid ? "lid" : "topology")));
-        s->checked = key;
-        s->checked_lid = s->lid;
+        bool allow_extend = s->starting || new_outputs(&s->checked_outputs, &s->topology);
+        record_topology(s);
         s->settle = 0;
-        autoapply(s, cause);
+        s->starting = false;
+        autoapply(s, cause, allow_extend);
         if (s->settle) return;
         if (!*s->reason) settle_after(s, cause, "");
     }
@@ -513,8 +561,9 @@ daemon_main(bool startup)
     if (!scan(&s, error)) goto fail;
     s.reported = s.topology;
     s.lid = s.config.follow_lid && lid_closed();
-    s.checked_lid = s.lid;
-    s.checked = startup ? 0 : topology_key(&s.topology);
+    record_topology(&s);
+    if (startup) s.checked = 0;
+    s.starting = startup;
     if (startup) settle_after(&s, NULL, NULL);
     int socket_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     unlink(address.sun_path);

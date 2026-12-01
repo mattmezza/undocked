@@ -119,6 +119,28 @@ def check_alignment():
     call("preset", "Office dock", "--yes")
 
 
+def check_unmatched_dock():
+    extra = state()["outputs"][1]
+    mode = extra["mode"]
+    call("auto", "Office dock", "off")
+    run("xrandr", "--output", extra["port"], "--off", "--set", "non-desktop", "1")
+    wait_for(lambda: len(state()["outputs"]) == 2)
+    wait_for(lambda: state()["status"] == "No automatic preset matches this display setup.")
+    run("xrandr", "--output", extra["port"], "--set", "non-desktop", "0")
+    run("xrandr", "--output", extra["port"], "--mode", f'{mode["width"]}x{mode["height"]}',
+        "--pos", "0x0")
+    wait_for(lambda: state()["status"] == "Extended unmatched displays.")
+    outputs = state()["outputs"]
+    assert len({out["position"][0] for out in outputs}) == 3
+    assert len({out["position"][1] + out["mode"]["height"] for out in outputs}) == 1
+    call("layout", "mirror", "--yes")
+    call("reload")
+    wait_for(lambda: state()["status"] == "No automatic preset matches this display setup.")
+    assert all(out["position"] == [0, 0] for out in state()["outputs"])
+    call("preset", "Office dock", "--yes")
+    call("auto", "Office dock", "on")
+
+
 with tempfile.TemporaryDirectory(prefix="undocked-test-") as temp:
     root = Path(temp)
     config = root / "config" / "undocked"
@@ -151,6 +173,7 @@ with tempfile.TemporaryDirectory(prefix="undocked-test-") as temp:
         assert not json.loads(call("presets", "--json"))["presets"][0]["autoapply"]
         if multi:
             layout(root)
+            check_unmatched_dock()
             check_alignment()
         else:
             call("output", output, "off", "--yes", code=1)
