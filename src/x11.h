@@ -10,6 +10,10 @@ typedef struct {
     Display *display;
     int screen, event;
     Window root;
+    Atom settings_selection, settings_property, settings_marker;
+    Window settings_window;
+    uint32_t settings_serial;
+    int published_dpi;
 } X11;
 
 bool x11_open(X11 *, char *);
@@ -20,5 +24,8 @@ unsigned long x11_color(Visual *, unsigned, unsigned, unsigned);
 XrmDatabase x11_resources(X11 *);
 double x11_dpi(X11 *);
 float x11_ui_scale(X11 *);
+bool x11_set_dpi(X11 *, int, char *);
+void x11_resume_dpi(X11 *);
+void x11_dpi_event(X11 *, const XEvent *);
 
 #endif

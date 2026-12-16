@@ -66,7 +66,7 @@ typedef struct {
 
 enum Command {
     /* Keep request numbers stable across running daemon upgrades. */
-    GET = 1, TEST, APPLY, KEEP, REVERT, RECOVER, IDENTIFY, RELOAD = 9
+    GET = 1, TEST, APPLY, KEEP, REVERT, RECOVER, IDENTIFY, RELOAD = 9, SET_DPI
 };
 enum { REQUEST_VERSION = 1, IMMEDIATE = 1, STRICT_PORTS = 2 };
 
@@ -74,7 +74,10 @@ typedef struct {
     uint32_t version, command, flags;
     uint64_t expected;
     char preset[NAME];
-    Layout layout;
+    union {
+        Layout layout;
+        uint32_t dpi;
+    };
 } Request;
 
 typedef struct {

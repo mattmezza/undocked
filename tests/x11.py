@@ -1,5 +1,6 @@
 """Exercise the normal CLI, script, and editor paths against an isolated X server."""
 
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -52,6 +53,30 @@ def window_size(wid):
     geometry = run("xdotool", "getwindowgeometry", "--shell", wid)
     values = dict(line.split("=", 1) for line in geometry.splitlines())
     return int(values["WIDTH"]), int(values["HEIGHT"])
+
+
+def xsettings():
+    lib = ctypes.CDLL("libX11.so.6")
+    lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    lib.XOpenDisplay.restype = ctypes.c_void_p
+    lib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    lib.XInternAtom.restype = ctypes.c_ulong
+    lib.XGetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    lib.XGetSelectionOwner.restype = ctypes.c_ulong
+    lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    display = lib.XOpenDisplay(None)
+    assert display
+    try:
+        owner = lib.XGetSelectionOwner(display, lib.XInternAtom(display, b"_XSETTINGS_S0", 0))
+        if not owner:
+            return None
+        prop = run("xprop", "-id", hex(owner), "_XSETTINGS_SETTINGS").split(" = ", 1)[1]
+        data = bytes(int(v, 16) for v in prop.split(","))
+        assert data[16:23] == b"Xft/DPI"
+        assert int.from_bytes(data[4:8], "little") == int.from_bytes(data[24:28], "little")
+        return owner, int.from_bytes(data[4:8], "little"), int.from_bytes(data[28:32], "little")
+    finally:
+        lib.XCloseDisplay(display)
 
 
 def hook_events(root):
@@ -204,6 +229,22 @@ with tempfile.TemporaryDirectory(prefix="undocked-test-") as temp:
             run("xprop", "-root", "-remove", "RESOURCE_MANAGER")
             wait_for(lambda: window_size(wid) == (760, 500))
             time.sleep(0.2)
+            run("xprop", "-root", "-f", "RESOURCE_MANAGER", "8s", "-set", "RESOURCE_MANAGER",
+                "undocked.test: preserved\n")
+            click(wid, 678, 464)
+            click(wid, 150, 236)
+            wait_for(lambda: window_size(wid) == (1140, 750))
+            owner, serial, dpi = xsettings()
+            assert dpi == 144 * 1024
+            resources = run("xprop", "-root", "RESOURCE_MANAGER")
+            assert "undocked.test: preserved" in resources and "Xft.dpi:" in resources and "144" in resources
+            time.sleep(0.2)
+            click(wid, 225, 219)
+            wait_for(lambda: window_size(wid) == (760, 500))
+            assert xsettings() == (owner, serial + 1, 96 * 1024)
+            assert state()["outputs"] == initial["outputs"]
+            time.sleep(0.2)
+            click(wid, 39, 35)
         if multi:
             original = state()["outputs"]
             # Quick Row is middle aligned. More lists it alongside Top and Bottom.

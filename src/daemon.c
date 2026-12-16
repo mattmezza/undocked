@@ -515,6 +515,9 @@ process(Session *s, const Request *request, Reply *reply)
         identify(s);
         reply->ok = true;
         break;
+    case SET_DPI:
+        reply->ok = x11_set_dpi(&s->x, (int)request->dpi, error);
+        break;
     case RELOAD: {
         Config config;
         reply->ok = config_load(&config, error);
@@ -582,10 +585,12 @@ daemon_main(bool startup)
     signal(SIGTERM, stop);
     signal(SIGCHLD, SIG_IGN);
     Display *d = s.x.display;
+    x11_resume_dpi(&s.x);
     while (!stopping) {
         while (XPending(d)) {
             XEvent event;
             XNextEvent(d, &event);
+            x11_dpi_event(&s.x, &event);
             if (x11_change(&s.x, &event)) {
                 if (s.badges_until) close_badges(&s);
                 settle_after(&s, NULL, NULL);

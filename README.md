@@ -46,6 +46,10 @@ current X session. Existing `tray` settings can be removed from `config.ini`.
 - Click **Apply** and then **Keep**. Undocked restores the previous layout if the
   countdown expires. If the old layout is unavailable, it tries a connected
   output at a supported mode.
+- Click **Scale** to set 100–200% scaling for the current X11 session.
+  Undocked updates `Xft.dpi` and sends a live XSettings DPI update to apps.
+  Apps that read their DPI at startup pick it up when reopened. If a desktop
+  settings manager already owns XSettings, use its display settings.
 - Click the active preset name on **Displays** to open **Manage presets**.
   Presets that match the current, confirmed layout are marked **Active**.
   When several presets match, Displays shows the number of matches.
@@ -103,9 +107,9 @@ after_change = if [ -r "$HOME/.fehbg" ]; then sh "$HOME/.fehbg"; fi
 ```
 
 Undocked ships Geist and Geist Mono. It inherits the mwm Xresources palette
-and follows the session’s `Xft.dpi` for the editor and Identify badges.
+and follows the session’s XSettings DPI or `Xft.dpi` for the editor and Identify badges.
 At 96 DPI, one logical pixel maps to one window pixel. The editor updates
-when `Xft.dpi` changes and keeps its controls within the display. It supports
+when the session DPI changes and keeps its controls within the display. It supports
 `undocked.background`, `panel`, `foreground`, `muted`, `border`,
 `accent`, `onAccent`, `warning`, and `cornerRadius`. Set `corner_radius` under
 `[ui]` to override the Xresources radius. The default is 4 px. Set

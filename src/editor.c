@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum Page { DISPLAYS, PRESETS_PAGE, ARRANGE, DISPLAY_MODES };
+enum Page { DISPLAYS, PRESETS_PAGE, ARRANGE, DISPLAY_MODES, SCALING };
 enum PresetDialog { NO_DIALOG, NEW_PRESET, PRESET_ACTIONS, RENAME_PRESET, OVERWRITE_PRESET,
                     DELETE_PRESET, PRESET_INFO };
 
@@ -31,6 +31,7 @@ typedef struct {
     size_t caret;
     int selected, dragging, from_x, from_y, offset, menu_count, active_count;
     float scale, origin_x, origin_y, start_x, start_y, dpi_scale, ui_scale;
+    double dpi;
     cui_rect tiles[OUTPUTS], canvas;
     enum Page page;
     enum PresetDialog dialog;
@@ -288,6 +289,17 @@ keep_visible(Editor *e)
     } else if (width != e->paint.width || height != e->paint.height) {
         XResizeWindow(d, e->window, (unsigned)width, (unsigned)height);
     }
+}
+
+static bool
+refresh_dpi(Editor *e)
+{
+    double dpi = x11_dpi(&e->x);
+    if (dpi == e->dpi) return false;
+    e->dpi = dpi;
+    e->dpi_scale = (float)fmax(.5, fmin(4, dpi / 96));
+    keep_visible(e);
+    return true;
 }
 
 static void
@@ -650,6 +662,34 @@ subpage_title(Editor *e, const char *title, bool disabled)
 }
 
 static void
+draw_scaling(Editor *e, bool blocked)
+{
+    static const int values[] = {100, 125, 150, 175, 200};
+    float width = ui_width(e) - 48;
+    Theme t = e->paint.theme;
+    subpage_title(e, "Display scaling", blocked);
+    label(e, (cui_rect){24, 65, width, 23}, "Applies to all displays in this X11 session.",
+        14, t.foreground, false, false);
+    label(e, (cui_rect){24, 90, width, 23}, "Some apps pick up the change when reopened.",
+        13, t.muted, false, false);
+    for (size_t i = 0; i < sizeof values / sizeof values[0]; i++) {
+        char id[32], title[16];
+        int dpi = values[i] * 96 / 100;
+        bool active = dpi == e->dpi;
+        snprintf(id, sizeof id, "scale-%d", values[i]);
+        snprintf(title, sizeof title, "%d%%", values[i]);
+        if (!action_row(e, id, (cui_rect){24, 126 + 45 * (float)i, fminf(width, 340), 40},
+            title, ICON_NONE, active ? ICON_CHECK : ICON_NONE, active, blocked, false))
+            continue;
+        Request request = {.version = REQUEST_VERSION, .command = SET_DPI, .dpi = (uint32_t)dpi};
+        Reply reply;
+        if (rpc(&request, &reply, true)) *e->notice = 0;
+        else snprintf(e->notice, sizeof e->notice, "%s", reply.message);
+        e->redraw = true;
+    }
+}
+
+static void
 draw_modes(Editor *e, bool blocked)
 {
     Theme t = e->paint.theme;
@@ -718,7 +758,11 @@ static void
 draw_shortcuts(Editor *e, float w, float y)
 {
     const Config *config = &e->config;
-    const float left = 24, right = w - 24, more_width = 76;
+    const float left = 24, scale_width = 115, right = w - 24 - scale_width - 8, more_width = 76;
+    char scale_label[40];
+    snprintf(scale_label, sizeof scale_label, "Scale %.0f%%", e->dpi / 96 * 100);
+    if (button(e, "display-scaling", (cui_rect){w - 24 - scale_width, y, scale_width, 33}, scale_label,
+        ICON_NONE, QUIET, false, false, false)) open_page(e, SCALING);
     float x = left;
     if (button(e, "identify", (cui_rect){x, y, 84, 33}, "Identify", ICON_EYE,
                QUIET, !main_display(&e->base), false, false)) ask(e, IDENTIFY, NULL);
@@ -1133,6 +1177,7 @@ draw(Editor *e)
     case PRESETS_PAGE: draw_presets(e, pending); break;
     case ARRANGE: draw_arrangements(e, pending); break;
     case DISPLAY_MODES: draw_modes(e, pending); break;
+    case SCALING: draw_scaling(e, pending); break;
     }
     float action_width = w - (e->page == DISPLAYS ? drawer_width(e) : 0);
     if (pending) {
@@ -1424,7 +1469,8 @@ editor_main(void)
         return 1;
     }
     cui_rect area = window_area(&e, 0, 0);
-    e.dpi_scale = x11_ui_scale(&e.x);
+    e.dpi = x11_dpi(&e.x);
+    e.dpi_scale = (float)fmax(.5, fmin(4, e.dpi / 96));
     e.ui_scale = fit_scale(&e, area);
     int width = fit_size(e.config.width, e.ui_scale, area.w);
     int height = fit_size(e.config.height, e.ui_scale, area.h);
@@ -1510,11 +1556,7 @@ editor_main(void)
             case PropertyNotify:
                 if (event.xproperty.window == resource_root && event.xproperty.atom == XA_RESOURCE_MANAGER) {
                     theme_read(&e.paint.theme, &e.x, &e.config);
-                    float scale = x11_ui_scale(&e.x);
-                    if (scale != e.dpi_scale) {
-                        e.dpi_scale = scale;
-                        keep_visible(&e);
-                    }
+                    refresh_dpi(&e);
                     dirty = true;
                 }
                 break;
@@ -1541,6 +1583,7 @@ editor_main(void)
             char previous[ERROR_SIZE];
             strcpy(previous, e.live.message);
             ask(&e, GET, NULL);
+            if (refresh_dpi(&e)) dirty = true;
             if (refresh_presets(&e) || remaining != e.live.remaining || !layout_equal(&before, &e.base) ||
                 strcmp(previous, e.live.message)) dirty = true;
             next = time + 400;
