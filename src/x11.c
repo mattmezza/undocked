@@ -1,6 +1,7 @@
 #include "x11.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,6 +86,45 @@ x11_class(X11 *x, Window window, const char *instance, const char *class)
 {
     XClassHint hint = {(char *)instance, (char *)class};
     XSetClassHint(x->display, window, &hint);
+}
+
+XrmDatabase
+x11_resources(X11 *x)
+{
+    XrmInitialize();
+    Atom type;
+    int format;
+    unsigned long count, after;
+    unsigned char *data = NULL;
+    XrmDatabase db = NULL;
+    if (XGetWindowProperty(x->display, RootWindow(x->display, 0), XA_RESOURCE_MANAGER,
+        0, 262144, False, XA_STRING, &type, &format, &count, &after, &data) == Success &&
+        format == 8 && !after && data)
+        db = XrmGetStringDatabase((char *)data);
+    if (data) XFree(data);
+    return db;
+}
+
+double
+x11_dpi(X11 *x)
+{
+    double dpi = 96;
+    XrmDatabase db = x11_resources(x);
+    XrmValue value;
+    char *type;
+    if (db && XrmGetResource(db, "Xft.dpi", "Xft.Dpi", &type, &value) && !strcmp(type, "String")) {
+        char *end;
+        double n = strtod(value.addr, &end);
+        if (end != value.addr && !*end && isfinite(n) && n > 0) dpi = n;
+    }
+    if (db) XrmDestroyDatabase(db);
+    return dpi;
+}
+
+float
+x11_ui_scale(X11 *x)
+{
+    return (float)fmax(.5, fmin(4, x11_dpi(x) / 96));
 }
 
 static unsigned long

@@ -16,12 +16,14 @@ typedef struct {
     cui_context *ui;
     Theme theme;
     int width, height;
+    cui_draw_command *scaled;
+    size_t scaled_capacity;
 } Painter;
 
 bool painter_open(Painter *, X11 *, const Config *, int, int);
 bool painter_resize(Painter *, X11 *, int, int);
 void painter_close(Painter *);
-void painter_present(Painter *, X11 *, Window, GC, cui_draw_list);
+void painter_present(Painter *, X11 *, Window, GC, cui_draw_list, float);
 void theme_read(Theme *, X11 *, const Config *);
 void painter_repaint(Painter *, X11 *, Window, GC);
 

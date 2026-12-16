@@ -3,6 +3,7 @@
 
 #include "undocked.h"
 #include <X11/Xlib.h>
+#include <X11/Xresource.h>
 #include <X11/extensions/Xrandr.h>
 
 typedef struct {
@@ -16,5 +17,8 @@ Backend x11_backend(X11 *);
 bool x11_change(X11 *, XEvent *);
 void x11_class(X11 *, Window, const char *, const char *);
 unsigned long x11_color(Visual *, unsigned, unsigned, unsigned);
+XrmDatabase x11_resources(X11 *);
+double x11_dpi(X11 *);
+float x11_ui_scale(X11 *);
 
 #endif

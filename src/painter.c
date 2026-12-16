@@ -1,6 +1,5 @@
 #include "painter.h"
 
-#include <X11/Xatom.h>
 #include <X11/Xresource.h>
 #include <X11/Xutil.h>
 #include <math.h>
@@ -35,22 +34,6 @@ color(XrmDatabase db, const char *name, cui_color *target)
     char *end;
     unsigned long hex = strtoul(s, &end, 16);
     if (!*end) *target = rgb((unsigned)hex);
-}
-
-static XrmDatabase
-database(X11 *x)
-{
-    XrmInitialize();
-    Atom type;
-    int format;
-    unsigned long count, after;
-    unsigned char *data = NULL;
-    XrmDatabase db = NULL;
-    if (XGetWindowProperty(x->display, x->root, XA_RESOURCE_MANAGER, 0, 262144, False, XA_STRING,
-        &type, &format, &count, &after, &data) == Success && format == 8 && !after && data)
-        db = XrmGetStringDatabase((char *)data);
-    if (data) XFree(data);
-    return db;
 }
 
 static double
@@ -93,7 +76,7 @@ theme_read(Theme *theme, X11 *x, const Config *config)
         .foreground = rgb(0xf0f3fb), .muted = rgb(0xaebbd0), .border = rgb(0x484f61),
         .accent = rgb(0x9ab9ff), .on_accent = rgb(0x111824), .warning = rgb(0xffc881),
         .radius = 4};
-    XrmDatabase db = database(x);
+    XrmDatabase db = x11_resources(x);
     color(db, "mwm.normbg", &theme->background);
     color(db, "mwm.statusbg", &theme->panel);
     color(db, "mwm.normfg", &theme->foreground);
@@ -155,7 +138,7 @@ painter_open(Painter *p, X11 *x, const Config *config, int width, int height)
 {
     *p = (Painter){0};
     theme_read(&p->theme, x, config);
-    XrmDatabase db = database(x);
+    XrmDatabase db = x11_resources(x);
     const char *font = *config->font ? config->font : resource(db, "undocked.font");
     const char *mono = *config->mono ? config->mono : resource(db, "undocked.mono");
     if (font && *font) p->font = cui_font_open(font);
@@ -186,6 +169,7 @@ failed:
 void
 painter_close(Painter *p)
 {
+    free(p->scaled);
     if (p->image) XDestroyImage(p->image);
     cui_software_destroy(p->software);
     cui_destroy(p->ui);
@@ -194,9 +178,69 @@ painter_close(Painter *p)
     cui_font_close(p->mono);
 }
 
-void
-painter_present(Painter *p, X11 *x, Window window, GC gc, cui_draw_list list)
+static cui_rect
+scaled_rect(cui_rect r, float scale)
 {
+    return (cui_rect){r.x * scale, r.y * scale, r.w * scale, r.h * scale};
+}
+
+static cui_corner_radii
+scaled_radii(cui_corner_radii r, float scale)
+{
+    return (cui_corner_radii){
+        r.top_left * scale, r.top_right * scale, r.bottom_right * scale, r.bottom_left * scale};
+}
+
+static bool
+scale_draw_list(Painter *p, cui_draw_list *list, float scale)
+{
+    if (list->count > p->scaled_capacity) {
+        cui_draw_command *commands = realloc(p->scaled, list->count * sizeof *commands);
+        if (!commands) return false;
+        p->scaled = commands;
+        p->scaled_capacity = list->count;
+    }
+    for (size_t i = 0; i < list->count; i++) {
+        cui_draw_command c = list->commands[i];
+        c.bounds = scaled_rect(c.bounds, scale);
+        c.radius *= scale;
+        c.stroke *= scale;
+        c.corner_radii = scaled_radii(c.corner_radii, scale);
+        c.border_edges.top *= scale;
+        c.border_edges.right *= scale;
+        c.border_edges.bottom *= scale;
+        c.border_edges.left *= scale;
+        c.font_size *= scale;
+        c.text_style.letter_spacing *= scale;
+        c.text_paint.x0 *= scale;
+        c.text_paint.x1 *= scale;
+        c.text_paint.y0 *= scale;
+        c.text_paint.y1 *= scale;
+        if (c.type == CUI_DRAW_MESH) {
+            c.mesh.origin_x *= scale;
+            c.mesh.origin_y *= scale;
+            c.mesh.scale *= scale;
+        }
+        if (c.type == CUI_DRAW_DROP_SHADOW || c.type == CUI_DRAW_INSET_SHADOW) {
+            c.shadow.caster = scaled_rect(c.shadow.caster, scale);
+            c.shadow.radii = scaled_radii(c.shadow.radii, scale);
+            c.shadow.layer.offset_x *= scale;
+            c.shadow.layer.offset_y *= scale;
+            c.shadow.layer.sigma *= scale;
+            c.shadow.layer.spread *= scale;
+        }
+        p->scaled[i] = c;
+    }
+    list->commands = p->scaled;
+    list->width *= scale;
+    list->height *= scale;
+    return true;
+}
+
+void
+painter_present(Painter *p, X11 *x, Window window, GC gc, cui_draw_list list, float scale)
+{
+    if (scale != 1 && !scale_draw_list(p, &list, scale)) return;
     if (!cui_software_render(p->software, &list, p->theme.background)) return;
     const unsigned char *rgba = cui_software_pixels(p->software, NULL, NULL);
     Visual *visual = DefaultVisual(x->display, x->screen);
@@ -257,5 +301,6 @@ display_badge(Painter *p, X11 *x, Window window, GC gc, const char *number)
                                         metrics.width, metrics.height},
          .color = p->theme.on_accent, .text = cui_string(number), .font_size = size, .text_style = mono}
     };
-    painter_present(p, x, window, gc, (cui_draw_list){.commands = cmds, .count = 2, .width = p->width, .height = p->height});
+    painter_present(p, x, window, gc, (cui_draw_list){.commands = cmds, .count = 2,
+        .width = p->width, .height = p->height}, 1);
 }

@@ -103,7 +103,10 @@ after_change = if [ -r "$HOME/.fehbg" ]; then sh "$HOME/.fehbg"; fi
 ```
 
 Undocked ships Geist and Geist Mono. It inherits the mwm Xresources palette
-and supports `undocked.background`, `panel`, `foreground`, `muted`, `border`,
+and follows the session’s `Xft.dpi` for the editor and Identify badges.
+At 96 DPI, one logical pixel maps to one window pixel. The editor updates
+when `Xft.dpi` changes and keeps its controls within the display. It supports
+`undocked.background`, `panel`, `foreground`, `muted`, `border`,
 `accent`, `onAccent`, `warning`, and `cornerRadius`. Set `corner_radius` under
 `[ui]` to override the Xresources radius. The default is 4 px. Set
 `undocked.font` and `undocked.mono` to font file paths, or use the corresponding

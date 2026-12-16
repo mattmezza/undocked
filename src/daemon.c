@@ -211,6 +211,9 @@ identify(Session *s)
         s->have_badge_painter = true;
     }
     Display *d = x->display;
+    float scale = x11_ui_scale(x);
+    theme_read(&s->badge_painter.theme, x, &s->config);
+    s->badge_painter.theme.radius = (int)(s->badge_painter.theme.radius * scale + .5f);
     for (int i = 0; i < s->topology.count; i++) {
         Placement p = s->topology.output[i].current;
         if (!p.enabled) continue;
@@ -228,7 +231,8 @@ identify(Session *s)
             if (used < 32) used += snprintf(label + used, sizeof label - (size_t)used, " / %d", j + 1);
         }
         if (!first) continue;
-        int bw = used <= 2 ? 168 : used * 40 + 28, bh = 116;
+        int bw = (int)((used <= 2 ? 168 : used * 40 + 28) * scale + .5f);
+        int bh = (int)(116 * scale + .5f);
         if (bw > w) bw = w;
         if (bh > h) bh = h;
         if (!painter_resize(&s->badge_painter, x, bw, bh)) continue;

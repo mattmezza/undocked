@@ -29,8 +29,8 @@ typedef struct {
     bool focus_name, select_name, save_enter, pointer_down, drag_moved, frame_ready, drawer_animating;
     long long drawer_opened;
     size_t caret;
-    int selected, dragging, start_x, start_y, from_x, from_y, offset, menu_count, active_count;
-    float scale, origin_x, origin_y;
+    int selected, dragging, from_x, from_y, offset, menu_count, active_count;
+    float scale, origin_x, origin_y, start_x, start_y, dpi_scale, ui_scale;
     cui_rect tiles[OUTPUTS], canvas;
     enum Page page;
     enum PresetDialog dialog;
@@ -39,6 +39,18 @@ typedef struct {
     char presets[PRESETS][NAME];
     bool active[PRESETS];
 } Editor;
+
+static int
+ui_width(const Editor *e)
+{
+    return (int)lroundf(e->paint.width / e->ui_scale);
+}
+
+static int
+ui_height(const Editor *e)
+{
+    return (int)lroundf(e->paint.height / e->ui_scale);
+}
 
 static cui_color
 mix(cui_color a, cui_color b, float amount)
@@ -198,6 +210,57 @@ refresh_presets(Editor *e)
     return changed;
 }
 
+static cui_rect
+window_area(const Editor *e, int x, int y)
+{
+    cui_rect area = {0, 0, e->live.topology.width, e->live.topology.height};
+    const Placement *primary = main_display(&e->base);
+    if (primary) {
+        int w, h;
+        dimensions(*primary, &w, &h);
+        area = (cui_rect){primary->x, primary->y, w, h};
+    }
+    float best = 0;
+    for (int i = 0; i < e->base.count; i++) {
+        Placement p = e->base.output[i];
+        if (!p.enabled) continue;
+        int w, h;
+        dimensions(p, &w, &h);
+        float overlap = fmaxf(0, fminf(x + e->paint.width, p.x + w) - fmaxf(x, p.x)) *
+                        fmaxf(0, fminf(y + e->paint.height, p.y + h) - fmaxf(y, p.y));
+        if (overlap > best) {
+            area = (cui_rect){p.x, p.y, w, h};
+            best = overlap;
+        }
+    }
+    area.w = fmaxf(1, area.w);
+    area.h = fmaxf(1, area.h);
+    return area;
+}
+
+static float
+fit_scale(const Editor *e, cui_rect area)
+{
+    return fminf(e->dpi_scale, fminf(area.w / 640, area.h / 480));
+}
+
+static int
+fit_size(int logical, float scale, float limit)
+{
+    return (int)fmaxf(1, fminf(roundf(logical * scale), fminf(limit, 4096)));
+}
+
+static void
+window_hints(Editor *e, int width, int height)
+{
+    XSizeHints hints = {.flags = PMinSize | PMaxSize,
+        .min_width = fit_size(640, e->ui_scale, width),
+        .min_height = fit_size(480, e->ui_scale, height),
+        .max_width = fit_size(1920, e->ui_scale, 4096),
+        .max_height = fit_size(1440, e->ui_scale, 4096)};
+    XSetWMNormalHints(e->x.display, e->window, &hints);
+}
+
 static void
 keep_visible(Editor *e)
 {
@@ -206,28 +269,25 @@ keep_visible(Editor *e)
     int x, y;
     Window child;
     if (!XTranslateCoordinates(d, e->window, e->x.root, 0, 0, &x, &y, &child)) return;
-    int width = e->paint.width, height = e->paint.height;
-    for (int i = 0; i < e->base.count; i++) {
-        Placement p = e->base.output[i];
-        if (!p.enabled) continue;
-        int w, h;
-        dimensions(p, &w, &h);
-        if (x >= p.x && y >= p.y && x + width <= p.x + w && y + height <= p.y + h)
-            return;
+    cui_rect area = window_area(e, x, y);
+    float scale = fit_scale(e, area);
+    int width = (int)fminf(e->paint.width, area.w), height = (int)fminf(e->paint.height, area.h);
+    if (scale != e->ui_scale) {
+        width = fit_size(ui_width(e), scale, area.w);
+        height = fit_size(ui_height(e), scale, area.h);
+        e->ui_scale = scale;
+        e->dragging = -1;
+        e->pointer_down = false;
+        cui_queue_event(e->paint.ui, (cui_event){.type = CUI_EVENT_CANCEL});
+        window_hints(e, width, height);
     }
-    const Placement *primary = main_display(&e->base);
-    if (!primary) return;
-    int w, h;
-    dimensions(*primary, &w, &h);
-    if (width > w || height > h) {
-        if (width > w) width = w;
-        if (height > h) height = h;
-        XSizeHints hints = {.flags = PMinSize | PMaxSize, .min_width = width < 640 ? width : 640,
-            .min_height = height < 480 ? height : 480, .max_width = 1920, .max_height = 1440};
-        XSetWMNormalHints(d, e->window, &hints);
+    if (x < area.x || x + width > area.x + area.w || y < area.y || y + height > area.y + area.h) {
+        window_hints(e, width, height);
+        XMoveResizeWindow(d, e->window, (int)(area.x + (area.w - width) / 2),
+            (int)(area.y + (area.h - height) / 2), (unsigned)width, (unsigned)height);
+    } else if (width != e->paint.width || height != e->paint.height) {
+        XResizeWindow(d, e->window, (unsigned)width, (unsigned)height);
     }
-    XMoveResizeWindow(d, e->window, primary->x + (w - width) / 2, primary->y + (h - height) / 2,
-                      (unsigned)width, (unsigned)height);
 }
 
 static void
@@ -528,7 +588,7 @@ open_page(Editor *e, enum Page page)
 static float
 drawer_width(const Editor *e)
 {
-    return e->selected >= 0 ? fminf(250, e->paint.width * .45f) : 0;
+    return e->selected >= 0 ? fminf(250, ui_width(e) * .45f) : 0;
 }
 
 static void
@@ -585,7 +645,7 @@ subpage_title(Editor *e, const char *title, bool disabled)
 {
     if (button(e, "back", (cui_rect){23, 19, 32, 32}, "Back to displays", ICON_BACK,
                QUIET, disabled, false, true)) open_page(e, DISPLAYS);
-    label(e, (cui_rect){66, 13, e->paint.width - 230, 43}, title, 26,
+    label(e, (cui_rect){66, 13, ui_width(e) - 230, 43}, title, 26,
           e->paint.theme.foreground, false, false);
 }
 
@@ -593,7 +653,7 @@ static void
 draw_modes(Editor *e, bool blocked)
 {
     Theme t = e->paint.theme;
-    float w = (float)e->paint.width, h = (float)e->paint.height;
+    float w = ui_width(e), h = ui_height(e);
     const Output *output = &e->live.topology.output[e->selected];
     Placement *p = &e->draft.output[e->selected];
     subpage_title(e, "Display mode", blocked);
@@ -683,7 +743,7 @@ draw_arrangements(Editor *e, bool blocked)
 {
     static const char *const groups[] = {"Row alignment", "Column alignment", "Other layouts"};
     Theme t = e->paint.theme;
-    float y = 72, width = fminf(155, (e->paint.width - 65) / 3.0f);
+    float y = 72, width = fminf(155, (ui_width(e) - 65) / 3.0f);
     subpage_title(e, "More arrangements", blocked);
     for (int group = 0; group < 3; group++) {
         int column = 0;
@@ -770,7 +830,7 @@ begin_dialog(Editor *e, const char *key, const char *title, cui_rect bounds)
 {
     Theme t = e->paint.theme;
     cui_context *ui = e->paint.ui;
-    fill(e, (cui_rect){0, 0, e->paint.width, e->paint.height}, (cui_color){0, 0, 0, 155}, 0);
+    fill(e, (cui_rect){0, 0, ui_width(e), ui_height(e)}, (cui_color){0, 0, 0, 155}, 0);
     if (!cui_begin_focus_scope(ui, cui_id_from(ui, "dialog-scope"), true)) return false;
     cui_id id = cui_id_from(ui, key);
     cui_begin_absolute_box(ui, id, (cui_box){.background = t.panel, .radius = t.radius}, bounds);
@@ -888,7 +948,7 @@ static void
 draw_presets(Editor *e, bool blocked)
 {
     Theme t = e->paint.theme;
-    float w = (float)e->paint.width, h = (float)e->paint.height;
+    float w = ui_width(e), h = ui_height(e);
     subpage_title(e, "Manage presets", blocked);
     if (button(e, "new-preset", (cui_rect){w - 145, 19, 121, 32}, "New preset", ICON_PLUS,
                PRIMARY, blocked || !can_save(e), false, false)) open_preset_dialog(e, NEW_PRESET);
@@ -964,7 +1024,7 @@ static void
 draw_displays(Editor *e, bool blocked)
 {
     Theme t = e->paint.theme;
-    float side = drawer_width(e), w = e->paint.width - side, h = (float)e->paint.height;
+    float side = drawer_width(e), w = ui_width(e) - side, h = ui_height(e);
     char nav[NAME + 24] = "Manage presets";
     if (e->active_count == 1) {
         for (int i = 0; i < e->menu_count; i++) {
@@ -1059,7 +1119,7 @@ publish_cursor(Editor *e, cui_cursor cursor)
 static void
 draw(Editor *e)
 {
-    int w = e->paint.width, h = e->paint.height;
+    int w = ui_width(e), h = ui_height(e);
     Theme t = e->paint.theme;
     cui_context *ui = e->paint.ui;
     if (!cui_begin_frame(ui, (float)w, (float)h, .016f)) return;
@@ -1101,7 +1161,7 @@ draw(Editor *e)
         }
     }
     cui_end_box(ui);
-    painter_present(&e->paint, &e->x, e->window, e->gc, cui_end_frame(ui));
+    painter_present(&e->paint, &e->x, e->window, e->gc, cui_end_frame(ui), e->ui_scale);
     publish_cursor(e, e->dragging >= 0 ? CUI_CURSOR_GRABBING : cui_pointer_cursor(ui));
     e->frame_ready = true;
     XFlush(e->x.display);
@@ -1114,7 +1174,7 @@ near_zero(int offset, int best)
 }
 
 static void
-drag(Editor *e, int x, int y)
+drag(Editor *e, float x, float y)
 {
     Placement *p = &e->draft.output[e->dragging];
     p->x = e->from_x + (int)lroundf((x - e->start_x) / e->scale);
@@ -1162,8 +1222,8 @@ handle_pointer(Editor *e, XEvent event)
     bool motion = event.type == MotionNotify;
     bool press = event.type == ButtonPress;
     unsigned state = motion ? event.xmotion.state : event.xbutton.state;
-    int x = motion ? event.xmotion.x : event.xbutton.x;
-    int y = motion ? event.xmotion.y : event.xbutton.y;
+    float x = (motion ? event.xmotion.x : event.xbutton.x) / e->ui_scale;
+    float y = (motion ? event.xmotion.y : event.xbutton.y) / e->ui_scale;
     if (state & Mod4Mask) {
         cancel_pointer(e);
         return;
@@ -1179,7 +1239,7 @@ handle_pointer(Editor *e, XEvent event)
     if (!motion) e->pointer_down = press;
     cui_queue_event(e->paint.ui, (cui_event){
         .type = motion ? CUI_EVENT_POINTER_MOVE : (press ? CUI_EVENT_POINTER_DOWN : CUI_EVENT_POINTER_UP),
-        .x = (float)x, .y = (float)y});
+        .x = x, .y = y});
     if (!e->live.remaining && e->page == DISPLAYS && press && inside(e->canvas, x, y)) {
         int found = -1;
         if (e->selected >= 0 && inside(e->tiles[e->selected], x, y)) found = e->selected;
@@ -1197,7 +1257,7 @@ handle_pointer(Editor *e, XEvent event)
         }
     }
     if (!press && e->dragging >= 0 &&
-        (e->drag_moved || abs(x - e->start_x) > 2 || abs(y - e->start_y) > 2)) {
+        (e->drag_moved || fabsf(x - e->start_x) > 2 || fabsf(y - e->start_y) > 2)) {
         e->drag_moved = true;
         drag(e, x, y);
     }
@@ -1363,22 +1423,17 @@ editor_main(void)
         XCloseDisplay(d);
         return 1;
     }
-    int width = e.config.width, height = e.config.height;
-    int area_x = 0, area_y = 0, area_width = e.live.topology.width, area_height = e.live.topology.height;
-    const Placement *anchor = main_display(&e.base);
-    if (anchor) {
-        area_x = anchor->x;
-        area_y = anchor->y;
-        dimensions(*anchor, &area_width, &area_height);
-    }
-    if (width > area_width && area_width > 0) width = area_width;
-    if (height > area_height && area_height > 0) height = area_height;
+    cui_rect area = window_area(&e, 0, 0);
+    e.dpi_scale = x11_ui_scale(&e.x);
+    e.ui_scale = fit_scale(&e, area);
+    int width = fit_size(e.config.width, e.ui_scale, area.w);
+    int height = fit_size(e.config.height, e.ui_scale, area.h);
     if (!painter_open(&e.paint, &e.x, &e.config, width, height)) {
         fprintf(stderr, "undocked: Could not initialize the CUI renderer.\n");
         XCloseDisplay(d);
         return 1;
     }
-    int left = area_x + (area_width - width) / 2, top = area_y + (area_height - height) / 2;
+    int left = (int)(area.x + (area.w - width) / 2), top = (int)(area.y + (area.h - height) / 2);
     e.window = XCreateSimpleWindow(d, e.x.root, left > 0 ? left : 0, top > 0 ? top : 0,
         (unsigned)width, (unsigned)height, 0, 0, 0);
     e.gc = XCreateGC(d, e.window, 0, NULL);
@@ -1391,15 +1446,14 @@ editor_main(void)
     Atom dialog = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DIALOG", False);
     XChangeProperty(d, e.window, XInternAtom(d, "_NET_WM_WINDOW_TYPE", False),
                     XA_ATOM, 32, PropModeReplace, (unsigned char *)&dialog, 1);
-    XSizeHints hints = {.flags = PMinSize | PMaxSize, .min_width = width < 640 ? width : 640, .min_height = height < 480 ? height : 480,
-                        .max_width = 1920, .max_height = 1440};
-    XSetWMNormalHints(d, e.window, &hints);
+    window_hints(&e, width, height);
     e.close = XInternAtom(d, "WM_DELETE_WINDOW", False);
     e.protocols = XInternAtom(d, "WM_PROTOCOLS", False);
     XSetWMProtocols(d, e.window, &e.close, 1);
     XSelectInput(d, e.window, ExposureMask | StructureNotifyMask | ButtonPressMask | ButtonReleaseMask |
         PointerMotionMask | KeyPressMask | KeyReleaseMask | EnterWindowMask | LeaveWindowMask | FocusChangeMask);
-    XSelectInput(d, e.x.root, PropertyChangeMask);
+    Window resource_root = RootWindow(d, 0);
+    XSelectInput(d, resource_root, PropertyChangeMask);
     XGrabServer(d);
     existing = XGetSelectionOwner(d, selection);
     if (existing) send_wake(&e, existing);
@@ -1454,8 +1508,13 @@ editor_main(void)
                 dirty = true;
                 break;
             case PropertyNotify:
-                if (event.xproperty.window == e.x.root && event.xproperty.atom == XA_RESOURCE_MANAGER) {
+                if (event.xproperty.window == resource_root && event.xproperty.atom == XA_RESOURCE_MANAGER) {
                     theme_read(&e.paint.theme, &e.x, &e.config);
+                    float scale = x11_ui_scale(&e.x);
+                    if (scale != e.dpi_scale) {
+                        e.dpi_scale = scale;
+                        keep_visible(&e);
+                    }
                     dirty = true;
                 }
                 break;
@@ -1464,7 +1523,7 @@ editor_main(void)
                     .type = event.type == EnterNotify ? CUI_EVENT_POINTER_ENTER : CUI_EVENT_POINTER_LEAVE});
                 if (event.type == EnterNotify)
                     cui_queue_event(e.paint.ui, (cui_event){.type = CUI_EVENT_POINTER_MOVE,
-                        .x = (float)event.xcrossing.x, .y = (float)event.xcrossing.y});
+                        .x = event.xcrossing.x / e.ui_scale, .y = event.xcrossing.y / e.ui_scale});
                 dirty = true;
                 break;
             case FocusOut:

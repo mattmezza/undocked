@@ -48,6 +48,12 @@ def click(wid, x, y):
     time.sleep(0.2)
 
 
+def window_size(wid):
+    geometry = run("xdotool", "getwindowgeometry", "--shell", wid)
+    values = dict(line.split("=", 1) for line in geometry.splitlines())
+    return int(values["WIDTH"]), int(values["HEIGHT"])
+
+
 def hook_events(root):
     path = root / "events"
     return path.read_text().splitlines() if path.exists() else []
@@ -187,6 +193,17 @@ with tempfile.TemporaryDirectory(prefix="undocked-test-") as temp:
         assert "_NET_WM_WINDOW_TYPE_DIALOG" in run("xprop", "-id", wid, "_NET_WM_WINDOW_TYPE")
         assert '"Undocked"' in run("xprop", "-id", wid, "WM_CLASS")
         time.sleep(0.3)
+        if not multi:
+            run("xprop", "-root", "-f", "RESOURCE_MANAGER", "8s", "-set", "RESOURCE_MANAGER", "Xft.dpi: 144\n")
+            wait_for(lambda: window_size(wid) == (1140, 750))
+            time.sleep(0.2)
+            click(wid, 98, 696)
+            badge = wait_for(lambda: window("Undocked Identify"))
+            assert window_size(badge) == (252, 174)
+            wait_for(lambda: not window("Undocked Identify"))
+            run("xprop", "-root", "-remove", "RESOURCE_MANAGER")
+            wait_for(lambda: window_size(wid) == (760, 500))
+            time.sleep(0.2)
         if multi:
             original = state()["outputs"]
             # Quick Row is middle aligned. More lists it alongside Top and Bottom.
